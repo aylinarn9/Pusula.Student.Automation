@@ -1,0 +1,185 @@
+﻿@page "/teachercourses"
+@using Volo.Abp.Users
+@using Volo.Abp.AspNetCore.Components.Notifications
+@using Pusula.Student.Automation.Teachers
+@using Pusula.Student.Automation.Courses
+@inject ICurrentUser CurrentUser
+@inject ITeachersAppService TeachersAppService
+@inject IUiNotificationService UiNotify
+
+<PageTitle>Derslerim</PageTitle>
+
+<h2 class="mb-3">👩‍🏫 Derslerim</h2>
+
+@if (_loading)
+{
+    <div>Yükleniyor...</div>
+}
+else if (_teacherId == Guid.Empty)
+{
+    <div class="alert alert-warning">
+        Öğretmen kaydınız bulunamadı.
+    </div>
+}
+else
+{
+    <div class="card shadow-sm">
+        <div class="card-header bg-light fw-bold">Ders Listesi</div>
+        <div class="card-body table-responsive">
+            <table class="table table-striped align-middle">
+                <thead>
+                    <tr>
+                        <th>Ders Adı</th>
+                        <th>Kod</th>
+                        <th>Kredi</th>
+                        <th>Durum</th>
+                        <th class="text-end">İşlem</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (_courses is null || _courses.Count == 0)
+                    {
+                        <tr><td colspan="5">Henüz dersiniz yok.</td></tr>
+                    }
+                    else
+                    {
+                        @foreach (var c in _courses)
+                        {
+                            <tr>
+                                <td>@c.Name</td>
+                                <td>@c.CourseCode</td>
+                                <td>@c.Credit</td>
+                                <td style="min-width:220px">
+                                    <div class="d-flex gap-2">
+                                        <select class="form-select"
+                                                style="max-width: 200px"
+                                                @bind="_pendingStatuses[c.Id]">
+                                            @foreach (var s in _statusOptions)
+                                            {
+                                                <option value="@s">@s</option>
+                                            }
+                                        </select>
+                                    </div>
+                                </td>
+                                <td class="text-end">
+                                    <button class="btn btn-sm btn-primary"
+                                            @onclick="() => ChangeStatusAsync(c.Id)">
+                                        <i class="fa fa-save"></i> Kaydet
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@code {
+   
+    private class SimpleCourse
+    {
+        public Guid Id { get; set; }
+        public string Name { get; set; } = "";
+        public string? CourseCode { get; set; }
+        public int Credit { get; set; }
+        public CourseStatus Status { get; set; }
+    }
+
+    private bool _loading = true;
+    private Guid _teacherId = Guid.Empty;
+
+    // Öğretmenin dersleri
+    private List<SimpleCourse> _courses = new();
+
+    // CourseStatus seçenekleri
+    private readonly List<CourseStatus> _statusOptions =
+        Enum.GetValues(typeof(CourseStatus)).Cast<CourseStatus>().ToList();
+
+   
+    private Dictionary<Guid, CourseStatus> _pendingStatuses = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+           
+            if (string.IsNullOrWhiteSpace(CurrentUser?.Email))
+            {
+                await UiNotify.Warn("Oturum e-posta bilgisi bulunamadı.");
+                _loading = false;
+                return;
+            }
+
+            var teachers = await TeachersAppService.GetListAsync(new GetTeachersInput
+            {
+                Email = CurrentUser.Email
+            });
+
+            var me = teachers?.FirstOrDefault();
+            if (me is null)
+            {
+                _teacherId = Guid.Empty;
+                _loading = false;
+                return;
+            }
+
+            _teacherId = me.Teacher.Id;
+
+            // Öğretmenin derslerini getir. ogretmenin bağlı oldugu navigation propertleri getir.
+            var withNav = await TeachersAppService.GetWithNavigationPropertiesAsync(_teacherId);
+
+    
+            _courses = (withNav.Courses ?? new List<CourseDto>())
+                .Select(d => new SimpleCourse
+                {
+                    Id = d.Id,
+                    Name = d.Name,
+                    CourseCode = d.CourseCode,
+                    Credit = d.Credit,
+                    Status = d.Status
+                })
+                .ToList();
+
+
+          
+            _pendingStatuses = _courses.ToDictionary(x => x.Id, x => x.Status);
+        }
+        catch (Exception ex)
+        {
+            await UiNotify.Error($"Yükleme hatası: {ex.Message}");
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task ChangeStatusAsync(Guid courseId)
+    {
+        if (_teacherId == Guid.Empty) return;
+
+        try
+        {
+            var newStatus = _pendingStatuses.TryGetValue(courseId, out var s)
+                ? s
+                : CourseStatus.NotStarted;
+
+            await TeachersAppService.ChangeOwnCourseStatusAsync(_teacherId, courseId, newStatus);
+
+            
+            var row = _courses.FirstOrDefault(x => x.Id == courseId);
+            if (row != null)
+            {
+                row.Status = newStatus;
+            }
+
+            await UiNotify.Success("Ders durumu güncellendi.");
+        }
+        catch (Exception ex)
+        {
+            await UiNotify.Error($"Güncelleme hatası: {ex.Message}");
+        }
+    }
+}

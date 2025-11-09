@@ -1,0 +1,87 @@
+﻿@page "/students"
+@using Pusula.Student.Automation.Students
+@using Volo.Abp.Application.Dtos
+@using Volo.Abp.AspNetCore.Components.Notifications
+@inject IStudentsAppService StudentsAppService
+
+@inject IUiNotificationService UiNotify
+
+
+<PageTitle>📋 ÖğrenciList</PageTitle>
+
+<h2 class="mb-3">📋 Öğrenci List</h2>
+
+
+<div class="card shadow-sm">
+    <div class="card-header bg-light fw-bold">Öğrenci Listesi</div>
+    <div class="card-body table-responsive">
+        <table class="table table-striped align-middle">
+            <thead>
+                <tr>
+                    <th>Ad Soyad</th>
+                    <th>E-posta</th>
+                    <th>Cinsiyet</th>
+                    <th>Telefon</th>
+                    <th>İşlem</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (StudentsList is null)
+            {
+                <tr><td colspan="5">Yükleniyor...</td></tr>
+            }
+                else if (StudentsList.Count == 0)
+            {
+                <tr><td colspan="5">Henüz öğrenci yok.</td></tr>
+            }
+            else
+            {
+                    @foreach (var s in StudentsList)
+                {
+                    <tr>
+                        <td>@s.Student.Name @s.Student.Surname</td>
+                        <td>@s.Student.Email</td>
+                        <td>@s.Student.Gender</td>
+                        <td>@s.Student.PhoneNumber</td>
+                        <td>
+                            <button class="btn btn-sm btn-danger" @onclick="() => DeleteAsync(s.Student.Id)">
+                                <i class="fa fa-trash"></i> Sil
+                            </button>
+                        </td>
+                    </tr>
+                }
+            }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    private StudentCreateDto CreateModel = new();
+    private List<StudentWithNavigationPropertiesDto>? StudentsList;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadStudentsAsync();
+    }
+
+    private async Task LoadStudentsAsync()
+    {
+        var input = new GetStudentsInput();
+        StudentsList = await StudentsAppService.GetListAsync(input);
+    }
+
+    private async Task DeleteAsync(Guid id)
+    {
+        try
+        {
+            await StudentsAppService.DeleteAsync(id);
+            await UiNotify.Success("✅ Öğrenci silindi.");
+            await LoadStudentsAsync();
+        }
+        catch (Exception ex)
+        {
+            await UiNotify.Error($"Hata: {ex.Message}");
+        }
+    }
+}

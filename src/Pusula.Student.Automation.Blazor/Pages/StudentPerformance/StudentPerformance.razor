@@ -1,0 +1,172 @@
+﻿@page "/student-performance"
+@using Pusula.Student.Automation.Students
+@using Pusula.Student.Automation.Courses
+@using Pusula.Student.Automation.Grades
+@using Pusula.Student.Automation.Attendances
+@using Volo.Abp.Users
+@using Volo.Abp.AspNetCore.Components.Notifications
+@inject IStudentsAppService StudentsAppService
+@inject ICurrentUser CurrentUser
+@inject IUiNotificationService UiNotify
+
+@attribute [Authorize(Roles = "Student")]
+
+<PageTitle>📊 Akademik Durumum</PageTitle>
+
+<h3 class="mb-3">📊 Akademik Durumum</h3>
+
+@if (_isLoading)
+{
+    <div class="spinner-border text-primary" role="status">
+        <span class="visually-hidden">Yükleniyor...</span>
+    </div>
+}
+else if (_student is null)
+{
+    <div class="alert alert-warning">
+        Öğrenci kaydınız bulunamadı. Lütfen sistem yöneticisine haber verin.
+    </div>
+}
+else
+{
+    <!-- 👤 Öğrenci Bilgileri Kartı -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-body">
+            <h5 class="card-title">👤 @_student.Student.Name @_student.Student.Surname</h5>
+            <p class="card-text mb-1"><b>E-posta:</b> @_student.Student.Email</p>
+            <p class="card-text mb-1"><b>Phone-number:</b> @_student.Student.PhoneNumber</p>
+            <p class="card-text mb-1"><b>Kayıtlı Ders Sayısı:</b> @_performances.Count</p>
+            <p class="card-text"><b>Ortalama Not:</b> @_averageScore</p>
+        </div>
+    </div>
+
+    <!-- 📊 Not ve Devamsızlık Tablosu -->
+    <div class="card shadow-sm">
+        <div class="card-header bg-light fw-bold">🎓 Ders Bazlı Performans</div>
+        <div class="card-body table-responsive">
+            @if (_performances.Count == 0)
+            {
+                <p class="text-muted">Kayıtlı ders bulunamadı.</p>
+            }
+            else
+            {
+                <table class="table table-striped align-middle">
+                    <thead>
+                        <tr>
+                            <th>Ders Adı</th>
+                            <th>Ders Kodu</th>
+                            <th>Not</th>
+                            <th>Devamsızlık Sayısı</th>
+                            <th>Son Yoklama</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var p in _performances)
+                        {
+                            <tr>
+                                <td>@p.CourseName</td>
+                                <td>@p.CourseCode</td>
+                                <td>
+                                    @if (p.Score.HasValue)
+                                    {
+                                        <span class="fw-bold text-success">@p.Score</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="text-muted">–</span>
+                                    }
+                                </td>
+                                <td>@p.AbsenceCount</td>
+                                <td>@(p.LastAttendance?.ToString("dd.MM.yyyy") ?? "–")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private bool _isLoading = false;
+    private StudentWithNavigationPropertiesDto? _student;
+    private List<StudentPerformanceViewModel> _performances = new();
+    private decimal _averageScore;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadStudentPerformanceAsync();
+    }
+
+    private async Task LoadStudentPerformanceAsync()
+    {
+        try
+        {
+            _isLoading = true;
+
+            var currentUserId = CurrentUser.GetId();
+            if (currentUserId == null)
+            {
+                await UiNotify.Error("Geçerli kullanıcı bulunamadı.");
+                return;
+            }
+
+            // 🔹 Tüm öğrenciler içinde giriş yapan userId'yi bul
+            var allStudents = await StudentsAppService.GetListAsync(new GetStudentsInput());
+            var currentStudent = allStudents
+                .Select(s => s.Student)
+                .FirstOrDefault(s => s.UserId == currentUserId);
+
+            if (currentStudent == null)
+            {
+                await UiNotify.Warn("Öğrenci kaydınız bulunamadı.");
+                return;
+            }
+
+            // 🔹 Öğrenciyi ilişkili navigation property'lerle getir
+            _student = await StudentsAppService.GetWithNavigationPropertiesAsync(currentStudent.Id);
+
+            // 🔹 Ders bazlı performans tablosunu oluştur
+            foreach (var sc in _student.StudentCourses)
+            {
+                var courseName = sc.CourseName ?? "-";
+                var courseCode = sc.CourseCode ?? "-";
+
+                // Not
+                var grade = _student.Grades.FirstOrDefault(g => g.StudentCourseId == sc.Id);
+                // Yoklama listesi
+                var attendances = _student.Attendances.Where(a => a.StudentCourseId == sc.Id).ToList();
+
+                _performances.Add(new StudentPerformanceViewModel
+                {
+                    CourseName = courseName,
+                    CourseCode = courseCode,
+                    Score = grade?.Score,
+                    AbsenceCount = attendances.Count(a => !a.IsPresent),
+                    LastAttendance = attendances.OrderByDescending(a => a.Date).FirstOrDefault()?.Date
+                });
+            }
+
+            // 🔹 Ortalama not hesapla
+            var validScores = _performances.Where(p => p.Score.HasValue).Select(p => p.Score!.Value).ToList();
+            _averageScore = validScores.Count > 0 ? Math.Round(validScores.Average(), 2) : 0;
+        }
+        catch (Exception ex)
+        {
+            await UiNotify.Error($"Veriler yüklenemedi: {ex.Message}");
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private class StudentPerformanceViewModel
+    {
+        public string CourseName { get; set; } = default!;
+        public string CourseCode { get; set; } = default!;
+        public decimal? Score { get; set; }
+        public int AbsenceCount { get; set; }
+        public DateTime? LastAttendance { get; set; }
+    }
+}

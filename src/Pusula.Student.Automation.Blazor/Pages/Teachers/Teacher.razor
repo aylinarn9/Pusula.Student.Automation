@@ -1,0 +1,83 @@
+﻿@page "/teachers"
+@using Pusula.Student.Automation.Teachers
+@using Volo.Abp.Application.Dtos
+@using Volo.Abp.AspNetCore.Components.Notifications
+@inject ITeachersAppService TeachersAppService
+@inject IUiNotificationService UiNotify
+
+<PageTitle>👨‍🏫 Öğretmen Listesi</PageTitle>
+
+<h2 class="mb-3">👨‍🏫 Öğretmen Listesi</h2>
+
+<div class="card shadow-sm">
+    <div class="card-header bg-light fw-bold">Öğretmen Listesi</div>
+    <div class="card-body table-responsive">
+        <table class="table table-striped align-middle">
+            <thead>
+                <tr>
+                    <th>Ad Soyad</th>
+                    <th>E-posta</th>
+                    <th>Cinsiyet</th>
+                    <th>Telefon</th>
+                    <th>İşlem</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (TeachersList is null)
+                {
+                    <tr><td colspan="5">Yükleniyor...</td></tr>
+                }
+                else if (TeachersList.Count == 0)
+                {
+                    <tr><td colspan="5">Henüz öğretmen yok.</td></tr>
+                }
+                else
+                {
+                    @foreach (var t in TeachersList)
+                    {
+                        <tr>
+                            <td>@t.Teacher.Name @t.Teacher.Surname</td>
+                            <td>@t.Teacher.Email</td>
+                            <td>@t.Teacher.Gender</td>
+                            <td>@t.Teacher.PhoneNumber</td>
+                            <td>
+                                <button class="btn btn-sm btn-danger" @onclick="() => DeleteAsync(t.Teacher.Id)">
+                                    <i class="fa fa-trash"></i> Sil
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    private List<TeacherWithNavigationPropertiesDto>? TeachersList;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadTeachersAsync();
+    }
+
+    private async Task LoadTeachersAsync()
+    {
+        var input = new GetTeachersInput();
+        TeachersList = await TeachersAppService.GetListAsync(input);
+    }
+
+    private async Task DeleteAsync(Guid id)
+    {
+        try
+        {
+            await TeachersAppService.DeleteAsync(id);
+            await UiNotify.Success("✅ Öğretmen silindi.");
+            await LoadTeachersAsync();
+        }
+        catch (Exception ex)
+        {
+            await UiNotify.Error($"Hata: {ex.Message}");
+        }
+    }
+}

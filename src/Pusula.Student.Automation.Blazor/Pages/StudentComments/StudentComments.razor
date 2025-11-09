@@ -1,0 +1,475 @@
+﻿@page "/student-comments"
+@using Pusula.Student.Automation.Students
+@using Pusula.Student.Automation.Courses
+@using Pusula.Student.Automation.Teachers
+@using Volo.Abp
+@using Volo.Abp.AspNetCore.Components.Notifications
+@using Microsoft.AspNetCore.Authorization
+@using Volo.Abp.Users
+@inject ITeachersAppService TeachersAppService
+@inject IStudentsAppService StudentsAppService
+@inject ICurrentUser CurrentUser
+@inject IUiNotificationService UiNotify
+
+@attribute [Authorize(Roles = "Teacher")]
+
+<PageTitle>💬StudentCourse</PageTitle>
+
+<h3 class="mb-3">💬 Yorum, Not ,Devamsızlık İşlemleri</h3>
+
+@if (_isLoading)
+{
+    <div class="spinner-border text-primary" role="status">
+        <span class="visually-hidden">Yükleniyor...</span>
+    </div>
+}
+else if (_teacherId == Guid.Empty)
+{
+    <div class="alert alert-warning">
+        Öğretmen kaydınız bulunamadı. Lütfen sistem yöneticisine haber verin.
+    </div>
+}
+else
+{
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-light fw-bold">Ders Seçimi</div>
+        <div class="card-body">
+            <select class="form-select" value="_selectedCourseId" @onchange="OnCourseChanged">
+                <option value="">Bir ders seçiniz...</option>
+                @foreach (var c in _courses)
+                {
+                    <option value="@c.Id">@c.Name (@c.CourseCode) - @c.Status</option>
+                }
+            </select>
+        </div>
+    </div>
+
+    @if (_selectedCourseId != Guid.Empty)
+    {
+        <div class="card shadow-sm">
+            <div class="card-header bg-light fw-bold">💬 Derse Kayıtlı Öğrenciler</div>
+            <div class="card-body table-responsive">
+                @if (_studentCourses.Count == 0)
+                {
+                    <p class="text-muted">Bu derse henüz öğrenci eklenmemiş.</p>
+                }
+                else
+                {
+                    <table class="table table-striped align-middle">
+                        <thead>
+                            <tr>
+                                <th>Öğrenci Adı</th>
+                                <th>Yorum</th>
+                                <th>Not (0–100)</th>
+                                <th>Yoklama</th>
+                                <th>İşlem</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var sc in _studentCourses)
+                            {
+                                <tr>
+                                    <td>@sc.StudentName</td>
+
+                                    <!-- 💬 Yorum -->
+                                    <td>
+                                        <input class="form-control" placeholder="Yorum yaz..."
+                                               @bind="_studentComments[sc.Id]" />
+                                    </td>
+
+                                    <!-- 📊 Not -->
+                                    <td style="width:130px;">
+                                        <input type="number" class="form-control"
+                                               min="0" max="100"
+                                               @bind="_studentGrades[sc.Id]" />
+                                    </td>
+
+                                    <!-- 🗓️ Devamsızlık -->
+                                    <td>
+                                        <div class="input-group">
+                                            <input type="date" class="form-control"
+                                                   @bind="_attendanceDates[sc.Id]" />
+                                            <select class="form-select" style="max-width:90px;"
+                                                    @bind="_attendancePresence[sc.Id]">
+                                                <option value="true">Var</option>
+                                                <option value="false">Yok</option>
+                                            </select>
+                                        </div>
+                                    </td>
+
+                                    <!-- 🧩 İşlem Butonları -->
+                                    <td>
+                                        <div class="d-flex gap-1">
+                                            <button class="btn btn-primary btn-sm"
+                                                    @onclick="() => AddCommentAsync(sc.Id)"
+                                                    disabled="@(!_studentComments.ContainsKey(sc.Id) || string.IsNullOrWhiteSpace(_studentComments[sc.Id]))">
+                                                💬
+                                            </button>
+                                            <button class="btn btn-success btn-sm"
+                                                    @onclick="() => AddGradeAsync(sc.Id)"
+                                                    disabled="@(!_studentGrades.ContainsKey(sc.Id) || _studentGrades[sc.Id] < 0 || _studentGrades[sc.Id] > 100)">
+                                                📊
+                                            </button>
+                                            <button class="btn btn-warning btn-sm"
+                                                    @onclick="() => AddAttendanceAsync(sc)"
+                                                    disabled="@(!_attendanceDates.ContainsKey(sc.Id))">
+                                                🗓️
+                                            </button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+            </div>
+        </div>
+        <!-- 💬 Yorumlar Tablosu -->
+
+        <div class="card shadow-sm mt-4">
+            <div class="card-header bg-light fw-bold">🗂️ Eklenen Yorumlar</div>
+            <div class="card-body table-responsive">
+                @if (_comments.Count == 0)
+                {
+                    <p class="text-muted">Henüz yorum yapılmamış.</p>
+                }
+                else
+                {
+                    <table class="table table-striped align-middle">
+                        <thead>
+                            <tr>
+                                <th>Ders</th>
+                                <th>Öğrenci</th>
+                                <th>Yorum</th>
+                                <th>Tarih</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var c in _comments)
+                            {
+                                <tr>
+                                    <td>@c.CourseName</td>
+                                    <td>@c.StudentName</td>
+                                    <td>@c.Content</td>
+                                    <td>@c.CreationTime.ToString("dd.MM.yyyy HH:mm")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+            </div>
+        </div>
+
+        <!-- 📊 Notlar Tablosu -->
+        <div class="card shadow-sm mt-4">
+            <div class="card-header bg-light fw-bold">📊 Eklenen Notlar</div>
+            <div class="card-body table-responsive">
+                @if (_grades.Count == 0)
+                {
+                    <p class="text-muted">Henüz not girilmemiş.</p>
+                }
+                else
+                {
+                    <table class="table table-striped align-middle">
+                        <thead>
+                            <tr>
+                                <th>Ders</th>
+                                <th>Öğrenci</th>
+                                <th>Not</th>
+                                <th>Tarih</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var g in _grades)
+                            {
+                                <tr>
+                                    <td>@g.CourseName</td>
+                                    <td>@g.StudentName</td>
+                                    <td>@g.Score</td>
+                                    <td>@g.CreationTime.ToString("dd.MM.yyyy HH:mm")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+            </div>
+        </div>
+
+        <!-- 🗓️ Devamsızlık Tablosu -->
+        <div class="card shadow-sm mt-4">
+            <div class="card-header bg-light fw-bold">🗓️ Eklenen Devamsızlık Kayıtları</div>
+            <div class="card-body table-responsive">
+                @if (_attendanceRecords.Count == 0)
+                {
+                    <p class="text-muted">Henüz yoklama kaydı yapılmamış.</p>
+                }
+                else
+                {
+                    <table class="table table-striped align-middle">
+                        <thead>
+                            <tr>
+                                <th>Ders</th>
+                                <th>Öğrenci</th>
+                                <th>Tarih</th>
+                                <th>Durum</th>
+                                <th>Oluşturma</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var a in _attendanceRecords)
+                            {
+                                <tr>
+                                    <td>@a.CourseName</td>
+                                    <td>@a.StudentName</td>
+                                    <td>@a.Date.ToString("dd.MM.yyyy")</td>
+                                    <td>@(a.IsPresent ? "Var" : "Yok")</td>
+                                    <td>@a.CreationTime.ToString("dd.MM.yyyy HH:mm")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+            </div>
+        </div>
+
+    }
+}
+
+@code {
+    private bool _isLoading = false;
+    private Guid _teacherId = Guid.Empty;
+
+    private List<CourseDto> _courses = new();
+    private List<SStudentCourseDto> _studentCourses = new();
+    private Dictionary<Guid, string> _studentComments = new();
+    private List<SCommentViewModel> _comments = new();
+
+    private Dictionary<Guid, decimal> _studentGrades = new();
+    private List<SGradeViewModel> _grades = new();
+
+    private Dictionary<Guid, DateTime> _attendanceDates = new();
+    private Dictionary<Guid, bool> _attendancePresence = new();
+    private List<SAttendanceViewModel> _attendanceRecords = new();
+
+    private Guid _selectedCourseId = Guid.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadDataAsync();
+    }
+
+    private async Task LoadDataAsync()
+    {
+        try
+        {
+            _isLoading = true;
+
+            // Mevcut kullanıcı
+            var currentUserId = CurrentUser.GetId();
+
+            // Tüm öğretmenler + iliskilerini getirir.
+            var teacherList = await TeachersAppService.GetListAsync(new GetTeachersInput());
+            var currentTeacher = teacherList
+            // listeden ogretmen yapısını ceker
+                .Select(t => t.Teacher)
+                .FirstOrDefault(t => t.UserId == currentUserId);
+
+            if (currentTeacher == null)
+            {
+                _teacherId = Guid.Empty;
+                return;
+            }
+
+            _teacherId = currentTeacher.Id;
+
+            // O Öğretmenin navigasyonlu bilgilerini (örneğin dersleri)
+            var teacherWithNav = await TeachersAppService.GetWithNavigationPropertiesAsync(_teacherId);
+            _courses = teacherWithNav.Courses ?? new List<CourseDto>();
+        }
+        catch (Exception ex)
+        {
+            await UiNotify.Error($"Yükleme hatası: {ex.Message}");
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task OnCourseChanged(ChangeEventArgs e)
+    {
+        if (!Guid.TryParse(e.Value?.ToString(), out var selectedCourseId))
+        {
+            _studentCourses.Clear();
+            return;
+        }
+
+        _selectedCourseId = selectedCourseId;
+        _studentCourses.Clear();
+
+        try
+        {
+            // Derse kayıtlı öğrencileri bul
+            var input = new GetStudentsInput();
+           // Tüm öğretmenler +iliskilerini getirir.
+            var allStudents = await StudentsAppService.GetListAsync(input);
+
+            _studentCourses = allStudents
+            //StudentCourses ı secer
+                .SelectMany(s => s.StudentCourses
+                    // burda secilen course_id ve courseid ı eslesenleri alır .
+                    .Where(sc => sc.CourseId == _selectedCourseId)
+                    //O derse kayıtlı öğrencilerden SStudentCourseDto listesi oluşturulur.
+                    .Select(sc => new SStudentCourseDto
+                    {
+                        Id = sc.Id,
+                        StudentId = s.Student.Id,
+                        CourseId = sc.CourseId,
+                        StudentName = $"{s.Student.Name} {s.Student.Surname}",
+                        CourseName = sc.CourseName
+                    }))
+                .ToList();
+
+
+            _studentComments = _studentCourses.ToDictionary(sc => sc.Id, sc => string.Empty);
+            _studentGrades = _studentCourses.ToDictionary(sc => sc.Id, sc => 0m);
+            _attendanceDates = _studentCourses.ToDictionary(sc => sc.Id, sc => DateTime.Today);
+            _attendancePresence = _studentCourses.ToDictionary(sc => sc.Id, sc => false);
+         
+            _grades.Clear();
+            _attendanceRecords.Clear();
+            Console.WriteLine($"[DEBUG] {_studentCourses.Count} öğrenci bulundu.");
+        }
+        catch (Exception ex)
+        {
+            await UiNotify.Error($"Öğrenci listesi yüklenemedi: {ex.Message}");
+        }
+    }
+
+    private async Task AddCommentAsync(Guid studentCourseId)
+    {
+        if (!_studentComments.TryGetValue(studentCourseId, out var content) || string.IsNullOrWhiteSpace(content))
+            return;
+
+        try
+        {
+            var result = await TeachersAppService.AddCommentToStudentAsync(studentCourseId, content);
+            var selected = _studentCourses.FirstOrDefault(x => x.Id == studentCourseId);
+
+            _comments.Add(new SCommentViewModel
+            {
+                Id = result.Id,
+                StudentName = selected?.StudentName ?? "-",
+                CourseName = selected?.CourseName ?? "-",
+                Content = result.Content,
+                CreationTime = result.CreationTime
+            });
+
+            _studentComments[studentCourseId] = string.Empty;
+            await UiNotify.Success($"💬 {selected?.StudentName} adlı öğrenciye yorum eklendi.");
+        }
+        catch (Exception ex)
+        {
+            await UiNotify.Error($"Yorum ekleme hatası: {ex.Message}");
+        }
+    }
+
+    private async Task AddGradeAsync(Guid studentCourseId)
+    {
+        if (!_studentGrades.TryGetValue(studentCourseId, out var value) || value < 0 || value > 100)
+        {
+            await UiNotify.Warn("Lütfen 0 ile 100 arasında geçerli bir not giriniz.");
+            return;
+        }
+
+        try
+        {
+            var result = await TeachersAppService.AddOrUpdateGradeAsync(studentCourseId, value);
+            var selected = _studentCourses.FirstOrDefault(x => x.Id == studentCourseId);
+
+            var existing = _grades.FirstOrDefault(g => g.StudentCourseId == studentCourseId);
+            if (existing != null)
+            {
+                existing.Score = result.Score;
+                existing.CreationTime = result.CreationTime;
+            }
+            else
+            {
+                _grades.Add(new SGradeViewModel
+                {
+                    Id = result.Id,
+                    StudentCourseId = result.StudentCourseId,
+                    StudentName = selected?.StudentName ?? "-",
+                    CourseName = selected?.CourseName ?? "-",
+                    Score = result.Score,
+                    CreationTime = result.CreationTime
+                });
+            }
+
+            _studentGrades[studentCourseId] = 0;
+            await UiNotify.Success($"📊 {selected?.StudentName} öğrencisine not eklendi/güncellendi.");
+        }
+        catch (Exception ex)
+        {
+            await UiNotify.Error($"Not ekleme hatası: {ex.Message}");
+        }
+    }
+
+    private async Task AddAttendanceAsync(SStudentCourseDto sc)
+    {
+        try
+        {
+            var date = _attendanceDates[sc.Id];
+            var present = _attendancePresence[sc.Id];
+
+            var result = await TeachersAppService.RecordAttendanceAsync(sc.StudentId, sc.CourseId, date, present);
+
+            _attendanceRecords.Add(new SAttendanceViewModel
+            {
+                Id = result.Id,
+                StudentCourseId = result.StudentCourseId,
+                StudentName = sc.StudentName,
+                CourseName = sc.CourseName,
+                Date = result.Date,
+                IsPresent = result.IsPresent,
+                CreationTime = result.CreationTime
+            });
+
+            await UiNotify.Success($"🗓️ {sc.StudentName} için yoklama kaydı eklendi/güncellendi ({(present ? "Var" : "Yok")}).");
+        }
+        catch (Exception ex)
+        {
+            await UiNotify.Error($"Yoklama hatası: {ex.Message}");
+        }
+    }
+
+    private class SCommentViewModel
+    {
+        public Guid Id { get; set; }
+        public string StudentName { get; set; } = default!;
+        public string CourseName { get; set; } = default!;
+        public string Content { get; set; } = default!;
+        public DateTime CreationTime { get; set; }
+    }
+
+    private class SGradeViewModel
+    {
+        public Guid Id { get; set; }
+        public Guid StudentCourseId { get; set; }
+        public string StudentName { get; set; } = default!;
+        public string CourseName { get; set; } = default!;
+        public decimal Score { get; set; }
+        public DateTime CreationTime { get; set; }
+    }
+
+    private class SAttendanceViewModel
+    {
+        public Guid Id { get; set; }
+        public Guid StudentCourseId { get; set; }
+        public string StudentName { get; set; } = default!;
+        public string CourseName { get; set; } = default!;
+        public DateTime Date { get; set; }
+        public bool IsPresent { get; set; }
+        public DateTime CreationTime { get; set; }
+    }
+}

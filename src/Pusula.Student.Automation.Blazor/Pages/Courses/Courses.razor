@@ -1,0 +1,134 @@
+﻿@page "/courses"
+@using Pusula.Student.Automation.Courses
+@using Pusula.Student.Automation.Shared
+@using Volo.Abp.Application.Dtos
+@using Volo.Abp.AspNetCore.Components.Notifications
+@inject ICoursesAppService CoursesAppService
+@inject IUiNotificationService UiNotify
+
+<PageTitle>Ders Yönetimi</PageTitle>
+
+<h2 class="mb-3">📚 Ders Yönetimi</h2>
+
+<div class="card shadow-sm mb-4">
+    <div class="card-header bg-light fw-bold">Yeni Ders Ekle</div>
+    <div class="card-body">
+        <EditForm Model="@CreateModel" OnValidSubmit="@CreateAsync">
+            <DataAnnotationsValidator />
+            <Microsoft.AspNetCore.Components.Forms.ValidationSummary />
+
+            <div class="row g-3">
+                <div class="col-md-4">
+                    <label class="form-label">Ders Adı</label>
+                    <InputText class="form-control" @bind-Value="CreateModel.Name" />
+                </div>
+
+                <div class="col-md-3">
+                    <label class="form-label">Ders Kodu</label>
+                    <InputText class="form-control" @bind-Value="CreateModel.CourseCode" />
+                </div>
+
+                <div class="col-md-2">
+                    <label class="form-label">Kredi</label>
+                    <InputNumber class="form-control" @bind-Value="CreateModel.Credit" />
+                </div>
+
+                <div class="col-md-3">
+                    <label class="form-label">Öğretmen</label>
+                    <InputSelect class="form-select" @bind-Value="CreateModel.TeacherId">
+                        <option value="">-- Seçiniz --</option>
+                        @foreach (var t in Teachers)
+                        {
+                            <option value="@t.Id">@t.DisplayName</option>
+                        }
+                    </InputSelect>
+                </div>
+            </div>
+
+            <div class="mt-3 text-end">
+                <button class="btn btn-primary" type="submit">
+                    <i class="fa fa-plus"></i> Ders Ekle
+                </button>
+            </div>
+        </EditForm>
+    </div>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-header bg-light fw-bold">Ders Listesi</div>
+    <div class="card-body table-responsive">
+        <table class="table table-striped align-middle">
+            <thead>
+                <tr>
+                    <th>Ders Adı</th>
+                    <th>Kod</th>
+                    <th>Kredi</th>
+                    <th>Öğretmen</th>
+                    <th>Durum</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (CourseList is null)
+            {
+                <tr><td colspan="5">Yükleniyor...</td></tr>
+            }
+                else if (CourseList.Count == 0)
+            {
+                <tr><td colspan="5">Henüz ders yok.</td></tr>
+            }
+            else
+            {
+                    @foreach (var c in CourseList)
+                {
+                    <tr>
+                        <td>@c.Course.Name</td>
+                        <td>@c.Course.CourseCode</td>
+                        <td>@c.Course.Credit</td>
+                        <td>@(c.Teacher?.FullName ?? "-")</td>
+                        <td>@c.Course.Status</td>
+                    </tr>
+                }
+            }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    private CourseCreateDto CreateModel = new();
+    private List<CourseWithNavigationPropertiesDto>? CourseList;
+    private List<LookupDto<Guid>> Teachers = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadTeachersAsync();
+        await LoadCoursesAsync();
+    }
+
+    private async Task LoadTeachersAsync()
+    {
+        Teachers = await CoursesAppService.GetTeacherLookupAsync();
+    }
+
+    private async Task LoadCoursesAsync()
+    {
+        var input = new GetCoursesInput(); // tüm dersleri getir
+        CourseList = await CoursesAppService.GetListAsync(input);
+    }
+
+    private async Task CreateAsync()
+    {
+        try
+        {
+            await CoursesAppService.CreateAsync(CreateModel);
+            await UiNotify.Success("Ders başarıyla eklendi.");
+
+            CreateModel = new CourseCreateDto();
+            await LoadCoursesAsync();
+        }
+        catch (Exception ex)
+        {
+            await UiNotify.Error($"Hata: {ex.Message}");
+        }
+    }
+}

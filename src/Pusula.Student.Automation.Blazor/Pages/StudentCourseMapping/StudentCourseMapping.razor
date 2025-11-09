@@ -1,0 +1,226 @@
+﻿@page "/studentcourse-mapping"
+@using Pusula.Student.Automation.Students
+@using Pusula.Student.Automation.Courses
+@using Pusula.Student.Automation.Teachers
+@using Volo.Abp
+@using Volo.Abp.AspNetCore.Components.Notifications
+@using Microsoft.AspNetCore.Authorization
+@using Volo.Abp.Users
+@inject ITeachersAppService TeachersAppService
+@inject IStudentsAppService StudentsAppService
+@inject ICurrentUser CurrentUser
+@inject IUiNotificationService UiNotify
+
+@attribute [Authorize(Roles = "Teacher")]
+
+<PageTitle>👨‍🎓 Öğrenci–Ders Eşleştirme</PageTitle>
+
+<h3 class="mb-3">👨‍🎓 Öğrenci–Ders Eşleştirme</h3>
+
+@if (_isLoading)
+{
+    <div class="spinner-border text-primary" role="status">
+        <span class="visually-hidden">Yükleniyor...</span>
+    </div>
+}
+else if (_teacherId == Guid.Empty)
+{
+    <div class="alert alert-warning">
+        Öğretmen kaydınız bulunamadı. Lütfen sistem yöneticisine haber verin.
+    </div>
+}
+else
+{
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-light fw-bold">Ders Seçimi</div>
+        <div class="card-body">
+            <select class="form-select" @bind="_selectedCourseId">
+                <option value="">Bir ders seçiniz...</option>
+                @foreach (var c in _courses)
+                {
+                    <option value="@c.Id">@c.Name (@c.CourseCode) - @c.Status</option>
+                }
+            </select>
+        </div>
+    </div>
+
+    @if (_selectedCourseId != Guid.Empty)
+    {
+        <div class="card shadow-sm mb-4">
+            <div class="card-header bg-light fw-bold">Öğrenci Ekle</div>
+            <div class="card-body">
+                <div class="d-flex gap-2">
+                    <select class="form-select w-50" @bind="_selectedStudentId">
+                        <option value="">Öğrenci seçiniz...</option>
+                        @foreach (var s in _students)
+                        {
+                            <option value="@s.Id">@s.Name @s.Surname</option>
+                        }
+                    </select>
+
+                    <button class="btn btn-success" @onclick="AddStudentToCourseAsync">
+                        <i class="fa fa-plus"></i> Ekle
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div class="card shadow-sm">
+            <div class="card-header bg-light fw-bold">Derse Kayıtlı Öğrenciler</div>
+            <div class="card-body table-responsive">
+                @if (_studentCourses.Count == 0)
+                {
+                    <p class="text-muted">Bu derse henüz öğrenci eklenmemiş.</p>
+                }
+                else
+                {
+                    <table class="table table-striped align-middle">
+                        <thead>
+                            <tr>
+                                <th>Öğrenci Adı</th>
+                                <th>Ders Adı</th>
+                                <th>İşlem</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var sc in _studentCourses)
+                            {
+                                <tr>
+                                    <td>@sc.StudentName</td>
+                                    <td>@sc.CourseName</td>
+                                    <td>
+                                        <button class="btn btn-sm btn-danger" @onclick="() => RemoveStudentFromCourseAsync(sc.StudentId, sc.CourseId)">
+                                            <i class="fa fa-trash"></i> Sil
+                                        </button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+
+                }
+            </div>
+        </div>
+    }
+}
+
+@code {
+    private Guid _teacherId;
+    private bool _isLoading = true;
+
+    private List<CourseDto> _courses = new();
+    private List<StudentDto> _students = new();
+    private List<SStudentCourseDto> _studentCourses = new();
+
+    private Guid _selectedCourseId;
+    private Guid _selectedStudentId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadDataAsync();
+    }
+    private async Task LoadDataAsync()
+    {
+        try
+        {
+            _isLoading = true;
+
+            // Mevcut kullanıcı
+            var currentUserId = CurrentUser.GetId();
+
+            // Tüm öğretmenler + iliskilerini getirir.
+            var teacherList = await TeachersAppService.GetListAsync(new GetTeachersInput());
+
+            
+            var currentTeacher = teacherList
+            // listeden ogretmen yapısını ceker 
+                .Select(t => t.Teacher)
+                .FirstOrDefault(t => t.UserId == currentUserId);
+
+            if (currentTeacher == null)
+            {
+                _teacherId = Guid.Empty;
+                return;
+            }
+            
+            _teacherId = currentTeacher.Id;
+
+            // o Öğretmenin navigasyonlu bilgilerini (örneğin dersleri)
+            var teacherWithNav = await TeachersAppService.GetWithNavigationPropertiesAsync(_teacherId);
+            //bu kısım uı da gorunur
+            _courses = teacherWithNav.Courses ?? new List<CourseDto>();
+
+            //  Öğrenci listesi
+            var input = new GetStudentsInput();
+            var allStudents = await StudentsAppService.GetListAsync(input);
+
+            //bu kısım uı da gorunur
+            _students = allStudents.Select(x => new StudentDto
+            {
+                Id = x.Student.Id,
+                Name = x.Student.Name,
+                Surname = x.Student.Surname,
+                Email = x.Student.Email
+            }).ToList();
+        }
+        catch (Exception ex)
+        {
+            await UiNotify.Error($"Yükleme hatası: {ex.Message}");
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+
+    private async Task AddStudentToCourseAsync()
+    {
+        if (_selectedStudentId == Guid.Empty || _selectedCourseId == Guid.Empty)
+        {
+            await UiNotify.Warn("Lütfen bir öğrenci ve ders seçiniz.");
+            return;
+        }
+
+        try
+        {
+            var result = await TeachersAppService.AddStudentToCourseAsync(_selectedStudentId, _selectedCourseId);
+
+            // Öğrenci ve ders adlarını UI tarafında doldur
+            var student = _students.FirstOrDefault(s => s.Id == _selectedStudentId);
+            var course = _courses.FirstOrDefault(c => c.Id == _selectedCourseId);
+
+            result.StudentName = student != null ? $"{student.Name} {student.Surname}" : "Bilinmiyor";
+            result.CourseName = course != null ? course.Name : "Bilinmiyor";
+
+            _studentCourses.Add(result);
+
+            await UiNotify.Success("✅ Öğrenci başarıyla derse eklendi.");
+
+        }
+        catch (BusinessException bex)
+        {
+            await UiNotify.Warn($"⚠️ {bex.Message}");
+        }
+        catch (Exception ex)
+        {
+            await UiNotify.Error($"❌ Hata: {ex.Message}");
+        }
+    }
+
+    private async Task RemoveStudentFromCourseAsync(Guid studentId, Guid courseId)
+    {
+        try
+        {
+            await TeachersAppService.RemoveStudentFromCourseAsync(studentId, courseId);
+
+            _studentCourses.RemoveAll(x => x.StudentId == studentId && x.CourseId == courseId);
+
+            await UiNotify.Success("🗑️ Öğrenci dersten çıkarıldı.");
+        }
+        catch (Exception ex)
+        {
+            await UiNotify.Error($"❌ Hata: {ex.Message}");
+        }
+    }
+}
